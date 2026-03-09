@@ -1,0 +1,4 @@
+.pytest_cache
+src/planb.egg-info
+build
+NOTE.txt

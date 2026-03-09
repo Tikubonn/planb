@@ -4,7 +4,8 @@ import logging
 import traceback
 from typing import NamedTuple, Callable, Hashable, Self, Any
 from closeable import ICloseable, Closeable
-from threading import Thread, Lock
+from threading import Lock
+from concurrent.futures import ThreadPoolExecutor
 
 _LOGGER:logging.Logger = logging.getLogger(__name__)
 
@@ -102,7 +103,7 @@ class _CatchedErrors:
     with self.lock:
       return self.inner_dict.copy()
 
-class _WorkerThreads:
+class _WorkerFutures:
 
   """依頼された関数を実行する複数のワーカースレッド機能を提供します。
   """
@@ -112,7 +113,7 @@ class _WorkerThreads:
       self.responses.append(response)
       self.responses.sort(key=lambda response: response.giveup_time)
 
-  def _thread_main (self, request_with_time:_RequestWithTime):
+  def _worker_main (self, request_with_time:_RequestWithTime):
     try:
       result = request_with_time.request.func(
         *request_with_time.request.args,
@@ -139,24 +140,25 @@ class _WorkerThreads:
       traceback.print_exc()
       _LOGGER.debug("Request succeed: {!r} -> {!r}".format(request_with_time, exception)) #log
 
-  def _thread_setup (
+  def _futures_setup (
     self, 
     requests:list[Request], 
     giveup_seconds:float, 
-    factor_func:Callable[[int], float]):
+    factor_func:Callable[[int], float],
+    executor:ThreadPoolExecutor):
     cur_seconds = time.time()
     for i, request in enumerate(requests):
       request_with_time = _RequestWithTime(request, cur_seconds + factor_func(i) * giveup_seconds)
-      thread = Thread(target=self._thread_main, args=(request_with_time,))
-      thread.start()
-      self.threads.add(thread)
+      future = executor.submit(self._worker_main, request_with_time)
+      self.futures.append(future)
 
   def __init__ (
     self, 
     requests:list[Request], 
     giveup_seconds:float, 
     factor_func:Callable[[int], float], 
-    catched_errors:_CatchedErrors):
+    catched_errors:_CatchedErrors,
+    executor:ThreadPoolExecutor):
 
     """インスタンスの初期化を行います。
 
@@ -175,9 +177,9 @@ class _WorkerThreads:
 
     self.catched_errors = catched_errors
     self.lock = Lock()
-    self.threads = set()
+    self.futures = []
     self.responses = []
-    self._thread_setup(requests, giveup_seconds, factor_func)
+    self._futures_setup(requests, giveup_seconds, factor_func, executor)
 
   def result (self, interval:float=0.001) -> tuple[Any, bool]:
 
@@ -201,75 +203,31 @@ class _WorkerThreads:
         for response in self.responses:
           if response.succeed and response.giveup_time <= cur_seconds:
             return response.result, True
-        if len(self.responses) == len(self.threads) and all((not r.succeed for r in self.responses)):
+        if len(self.responses) == len(self.futures) and all((not r.succeed for r in self.responses)):
           return None, False
       time.sleep(interval)
-
-  def joinable (self) -> bool:
-
-    """本インスタンスの全てのワーカースレッドが即座に join 可能であるかを判定します。
-
-    Returns
-    -------
-    bool 
-      本インスタンスの全てのワーカースレッドが即座に join 可能であるかを表す真偽値です。
-    """
-
-    with self.lock:
-      return len(self.responses) == len(self.threads)
-
-  def join (self):
-
-    """本インスタンスの全てのワーカースレッドを join します。
-
-    Notes
-    -----
-    全てのワーカースレッドの join が完了するまで本メソッドは待機します。
-    """
-
-    for thread in self.threads:
-      thread.join()
 
 class PlanB (ICloseable):
 
   def _on_close (self):
-    self.should_loop = False
-    self.thread.join()
-    for worker_threads in self.worker_threads_set:
-      worker_threads.join()
+    self.executor.shutdown()
 
-  def _thread_main (self):
-    while self.should_loop:
-      with self.lock:
-        for worker_threads in list(self.worker_threads_set):
-          if worker_threads.joinable():
-            worker_threads.join()
-            self.worker_threads_set.remove(worker_threads)
-      time.sleep(self.cleanup_interval)
+    _LOGGER.debug("Closed object: {!r}".format(self)) #log
 
-  def _thread_setup (self):
-    self.thread = Thread(target=self._thread_main)
-    self.thread.start()
-
-  def __init__ (self, cleanup_interval:float=1.0):
+  def __init__ (self, max_workers:int|None=None):
 
     """インスタンスの初期化を行います。
 
     Parameters
     ----------
-    cleanup_interval : float
-      作成された _WorkerThreads インスタンスの解放を試みる試行間隔です。
-      未指定ならば 1.0 秒が設定されます。
+    max_workers : int|None
+      最大同時実行可能なスレッド数です。
+      未指定ならば concurrent.futures.ThreadPoolWorker のデフォルト挙動に従います。
     """
 
-    self.cleanup_interval = cleanup_interval
     self.catched_errors = _CatchedErrors()
-    self.worker_threads_set = set()
-    self.should_loop = True
-    self.thread = None
-    self.lock = Lock()
+    self.executor = ThreadPoolExecutor(max_workers)
     self.closeable = Closeable(self._on_close)
-    self._thread_setup()
 
   @property
   def closed (self) -> bool:
@@ -308,14 +266,14 @@ class PlanB (ICloseable):
       左から関数の実行結果・結果自体が存在するかを表す真偽値となります。
     """
 
-    worker_threads = _WorkerThreads(
+    worker_futures = _WorkerFutures(
       requests,
       giveup_seconds=giveup_seconds,
       factor_func=factor_func,
-      catched_errors=self.catched_errors
+      catched_errors=self.catched_errors,
+      executor=self.executor
     )
-    self.worker_threads_set.add(worker_threads)
-    return worker_threads.result()
+    return worker_futures.result()
 
   def exceptions (self) -> dict[_RequestAsKey, Exception]:
 

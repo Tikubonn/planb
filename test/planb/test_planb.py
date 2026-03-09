@@ -9,8 +9,7 @@ def test_planb_exec ():
     time.sleep(sleep_seconds)
     return (sleep_seconds, kwargs)
 
-  planb = PlanB()
-  try:
+  with PlanB(max_workers=8) as planb:
     exec_result = planb.exec(
       [
         Request(
@@ -32,8 +31,6 @@ def test_planb_exec ():
       giveup_seconds=2
     )
     assert exec_result == ((0, {"a": 1, "b": 2, "c": 3}), True)
-  finally:
-    planb.close()
 
 def test_planb_exec_error ():
 
@@ -43,16 +40,13 @@ def test_planb_exec_error ():
     nonlocal exception
     raise exception
 
-  planb = PlanB()
-  try:
+  with PlanB(max_workers=8) as planb:
     exec_result = planb.exec([
       Request(lambda: 123),
       Request(lambda: 123),
       Request(sample_error_func),
     ])
     assert exec_result == (123, True)
-  finally:
-    planb.close()
   assert planb.exceptions() == {
     _RequestAsKey(sample_error_func, (), ()): [exception]
   }

@@ -16,7 +16,7 @@ authors = [
 maintainers = [
   {name = "tikubonn"}
 ]
-description = "If the first process among multiple candidates does not finish within the specified time, the function to extract the results of another completed candidate is provided."
+description = "When a specified process cannot be completed within the specified time, the results can be retrieved from a completed backup process."
 readme = "README.md"
 license = "AGPL-3.0"
 license-files = ["LICEN[CS]E"]

@@ -629,7 +629,7 @@ to attach them to the start of each source file to most effectively
 state the exclusion of warranty; and each file should have at least
 the "copyright" line and a pointer to where the full notice is found.
 
-    planb, If the first process among multiple candidates does not finish within the specified time, the function to extract the results of another completed candidate is provided.
+    planb, When a specified process cannot be completed within the specified time, the results can be retrieved from a completed backup process.
     Copyright (C) 2026  tikubonn
 
     This program is free software: you can redistribute it and/or modify

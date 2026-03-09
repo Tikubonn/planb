@@ -6,7 +6,7 @@
 ![](https://img.shields.io/badge/Python-3.12-blue)
 ![](https://img.shields.io/badge/License-AGPLv3-blue)
 
-複数候補の中から、最初の処理が指定時間内に終わらなかったとき、完了済みの別候補の結果を取り出す機能を提供します。
+指定処理が規定時間内に完遂できなかったとき、完遂済みの予備の処理から結果を取り出す機能を提供します。
 
 ```py
 import time

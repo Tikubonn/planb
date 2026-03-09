@@ -10,6 +10,24 @@ _LOGGER:logging.Logger = logging.getLogger(__name__)
 
 class Request (NamedTuple):
 
+  """ワーカースレッドに依頼する実行関数の情報がまとめられた名前付きタプルです。
+
+  Notes
+  -----
+  本インスタンスは CatchedErrors オブジェクトのキーオブジェクトとしても使用されます。
+
+  Attributes
+  ----------
+  id_ : int
+    ある一定期間内での一意性が確保されている識別子です。
+  func : Callable[[...], Any]
+    実行される関数オブジェクトです。
+  args : tuple[Any, ...]
+    実行される関数に渡される引数です。
+  kwargs : dict[str, Any]
+    実行される関数に渡されるキーワード引数です。
+  """
+
   func:Callable[[...], None]
   args:tuple[Any, ...]=()
   kwargs:dict[str, Any]={}
@@ -86,6 +104,9 @@ class _CatchedErrors:
 
 class _WorkerThreads:
 
+  """依頼された関数を実行する複数のワーカースレッド機能を提供します。
+  """
+
   def _add_response (self, response:_Response):
     with self.lock:
       self.responses.append(response)
@@ -136,6 +157,22 @@ class _WorkerThreads:
     giveup_seconds:float, 
     factor_func:Callable[[int], float], 
     catched_errors:_CatchedErrors):
+
+    """インスタンスの初期化を行います。
+
+    Parameters
+    ----------
+    requests : list[Request]
+      ワーカースレッドで実行させる実行関数の依頼リストです。
+      これはリストの先頭に近ければ近いほど優先度が高くなります。
+    giveup_seconds : float
+    factor_func : Callable[[int], float]
+      依頼毎の実行結果の採用秒数を決定する関数です。
+      本関数は引数がリスト内の依頼の位置、返り値に giveup_seconds に対する係数が対応します。
+    catched_errors : _CatchedErrors
+      例外発生時にその記録を行う CatchedErrors オブジェクトです。
+    """
+
     self.catched_errors = catched_errors
     self.lock = Lock()
     self.threads = set()
@@ -143,6 +180,21 @@ class _WorkerThreads:
     self._thread_setup(requests, giveup_seconds, factor_func)
 
   def result (self, interval:float=0.001) -> tuple[Any, bool]:
+
+    """ワーカースレッドから最善の結果を取得します。
+
+    Parameters
+    ----------
+    interval : float
+      最善の結果が見つからなかった場合に待機する秒数です。
+      未指定ならば 0.001 秒が指定されます。
+
+    Returns
+    -------
+    tuple[Any, bool]
+      左から関数の実行結果・結果自体が存在するかを表す真偽値となります。
+    """
+
     while True:
       with self.lock:
         cur_seconds = time.time()
@@ -154,10 +206,27 @@ class _WorkerThreads:
       time.sleep(interval)
 
   def joinable (self) -> bool:
+
+    """本インスタンスの全てのワーカースレッドが即座に join 可能であるかを判定します。
+
+    Returns
+    -------
+    bool 
+      本インスタンスの全てのワーカースレッドが即座に join 可能であるかを表す真偽値です。
+    """
+
     with self.lock:
       return len(self.responses) == len(self.threads)
 
   def join (self):
+
+    """本インスタンスの全てのワーカースレッドを join します。
+
+    Notes
+    -----
+    全てのワーカースレッドの join が完了するまで本メソッドは待機します。
+    """
+
     for thread in self.threads:
       thread.join()
 
@@ -183,6 +252,16 @@ class PlanB (ICloseable):
     self.thread.start()
 
   def __init__ (self, cleanup_interval:float=1.0):
+
+    """インスタンスの初期化を行います。
+
+    Parameters
+    ----------
+    cleanup_interval : float
+      作成された _WorkerThreads インスタンスの解放を試みる試行間隔です。
+      未指定ならば 1.0 秒が設定されます。
+    """
+
     self.cleanup_interval = cleanup_interval
     self.catched_errors = _CatchedErrors()
     self.worker_threads_set = set()
@@ -210,6 +289,25 @@ class PlanB (ICloseable):
     requests:list[Request], 
     giveup_seconds:float=3.0, 
     factor_func:Callable[[int], float]=bool) -> tuple[Any, bool]:
+
+    """依頼された関数を並行処理し、その中から最速・最善の結果を採用します。
+
+    Parameters
+    ----------
+    requests : list[Request]
+      ワーカースレッドで実行させる実行関数の依頼リストです。
+      これはリストの先頭に近ければ近いほど優先度が高くなります。
+    giveup_seconds : float
+    factor_func : Callable[[int], float]
+      依頼毎の実行結果の採用秒数を決定する関数です。
+      本関数は引数がリスト内の依頼の位置、返り値に giveup_seconds に対する係数が対応します。
+
+    Returns
+    -------
+    tuple[Any, bool]
+      左から関数の実行結果・結果自体が存在するかを表す真偽値となります。
+    """
+
     worker_threads = _WorkerThreads(
       requests,
       giveup_seconds=giveup_seconds,
@@ -220,4 +318,13 @@ class PlanB (ICloseable):
     return worker_threads.result()
 
   def exceptions (self) -> dict[_RequestAsKey, Exception]:
+
+    """これまでに記録された例外情報を辞書形式で返します。
+
+    Returns
+    -------
+    dict[_RequestAsKey, list[Exception]]
+      これまでに記録された例外の記録です。
+    """
+
     return self.catched_errors.as_dict()
